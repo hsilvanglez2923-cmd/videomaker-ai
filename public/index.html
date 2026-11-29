@@ -2,48 +2,156 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VideoMaker AI</title>
-  <style>
-    body {
-      font-family: Arial, sans-serif;
-      background: #101827;
-      color: white;
-      text-align: center;
-      padding: 50px 20px;
-    }
-    main {
-      max-width: 650px;
-      margin: auto;
-      padding: 30px;
-      background: #1e293b;
-      border-radius: 16px;
-    }
-    h1 { color: #60a5fa; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VideoMaker AI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#f8fafc;font-family:Arial,sans-serif;padding:25px}
+main{max-width:850px;margin:25px auto;background:#1e293b;padding:28px;border-radius:18px}
+h1{color:#60a5fa;text-align:center}
+p{color:#cbd5e1}
+label{display:block;margin:16px 0 7px;font-weight:bold}
+input,textarea,select{width:100%;padding:12px;border-radius:9px;border:1px solid #475569;background:#0f172a;color:white}
+textarea{min-height:120px;resize:vertical}
+button{margin-top:18px;padding:14px 20px;border:0;border-radius:9px;background:#2563eb;color:white;font-weight:bold;cursor:pointer;width:100%}
+button:disabled{opacity:.5}
+#status{margin-top:20px;padding:14px;background:#0f172a;border-radius:9px;white-space:pre-wrap}
+video{width:100%;margin-top:18px;border-radius:12px}
+.hidden{display:none}
+</style>
 </head>
 <body>
-  <main>
-    <h1>🎬 VideoMaker AI</h1>
-    <h2>¡Bienvenido!</h2>
-    <p>Tu aplicación de creación de videos está en línea.</p>
-    <p id="estado">Comprobando conexión...</p>
-  </main>
+<main>
+<h1>🎬 VideoMaker AI</h1>
+<p style="text-align:center">Crea videos con inteligencia artificial</p>
 
-  <script>
-    fetch("/api/status")
-      .then(response => response.json())
-      .then(data => {
-        document.getElementById("estado").textContent =
-          data.configured
-            ? "Conexión con Runway configurada."
-            : "Falta configurar la conexión con Runway.";
-      })
-      .catch(() => {
-        document.getElementById("estado").textContent =
-          "No se pudo comprobar la conexión.";
-      });
-  </script>
+<label>Tipo de creación</label>
+<select id="mode">
+<option value="text">Crear video desde texto</option>
+<option value="image">Animar una imagen desde URL</option>
+</select>
+
+<label>Describe tu video</label>
+<textarea id="prompt" maxlength="2000" placeholder="Ejemplo: Un pequeño mono marrón juega alegremente en una selva tropical 3D..."></textarea>
+
+<div id="imageArea" class="hidden">
+<label>URL HTTPS pública de tu imagen</label>
+<input id="imageUrl" type="url" placeholder="https://ejemplo.com/imagen.jpg">
+</div>
+
+<label>Modelo</label>
+<select id="model">
+<option value="gen4.5">Gen-4.5 (texto)</option>
+<option value="gen4_turbo">Gen-4 Turbo (imagen)</option>
+</select>
+
+<label>Duración</label>
+<select id="duration">
+<option value="5">5 segundos</option>
+<option value="10">10 segundos</option>
+</select>
+
+<label>Formato</label>
+<select id="ratio">
+<option value="1280:720">Horizontal 16:9</option>
+<option value="720:1280">Vertical 9:16</option>
+<option value="960:960">Cuadrado 1:1</option>
+</select>
+
+<button id="generate">Generar video</button>
+<div id="status">Comprobando conexión...</div>
+<div id="result"></div>
+</main>
+
+<script>
+const mode=document.getElementById("mode");
+const imageArea=document.getElementById("imageArea");
+const model=document.getElementById("model");
+const statusBox=document.getElementById("status");
+const button=document.getElementById("generate");
+const result=document.getElementById("result");
+
+mode.addEventListener("change",()=>{
+  imageArea.classList.toggle("hidden",mode.value!=="image");
+  model.value=mode.value==="image"?"gen4_turbo":"gen4.5";
+});
+
+fetch("/api/status")
+.then(r=>r.json())
+.then(d=>statusBox.textContent=d.configured?
+"Conexión configurada. Puedes preparar tu video.":
+"Falta configurar la clave de Runway.")
+.catch(()=>statusBox.textContent="No se pudo comprobar la conexión.");
+
+async function checkTask(id){
+  for(let i=0;i<120;i++){
+    await new Promise(resolve=>setTimeout(resolve,5000));
+    const response=await fetch("/api/tasks/"+encodeURIComponent(id));
+    const task=await response.json();
+    if(!response.ok) throw new Error(task.error||"Error consultando la tarea.");
+    statusBox.textContent="Estado: "+(task.status||"Procesando")+"...";
+    if(task.status==="SUCCEEDED"){
+      const output=task.output;
+      const url=Array.isArray(output)?output[0]:
+        (typeof output==="string"?output:output?.url);
+      if(!url) throw new Error("La tarea terminó, pero no se encontró la dirección del video.");
+      result.innerHTML="";
+      const video=document.createElement("video");
+      video.controls=true;
+      video.src=url;
+      result.appendChild(video);
+      const link=document.createElement("a");
+      link.href=url;
+      link.download="videomaker-ai.mp4";
+      link.textContent="Descargar video";
+      link.style="display:block;color:#93c5fd;margin-top:15px";
+      result.appendChild(link);
+      statusBox.textContent="¡Video terminado!";
+      return;
+    }
+    if(task.status==="FAILED"||task.status==="CANCELED"){
+      throw new Error("La generación terminó con estado: "+task.status);
+    }
+  }
+  throw new Error("La generación sigue tardando. Comprueba el estado más tarde.");
+}
+
+button.addEventListener("click",async()=>{
+  const prompt=document.getElementById("prompt").value.trim();
+  const imageUrl=document.getElementById("imageUrl").value.trim();
+  if(!prompt){alert("Escribe una descripción.");return;}
+  if(mode.value==="image"&&!/^https:\/\/.+/i.test(imageUrl)){
+    alert("Introduce una URL HTTPS pública de una imagen.");return;
+  }
+  button.disabled=true;
+  result.innerHTML="";
+  statusBox.textContent="Enviando solicitud a Runway...";
+  try{
+    const endpoint=mode.value==="image"?"/api/generate/image":"/api/generate/text";
+    const body={
+      prompt,
+      duration:Number(document.getElementById("duration").value),
+      ratio:document.getElementById("ratio").value,
+      model:model.value
+    };
+    if(mode.value==="image")body.imageUrl=imageUrl;
+    const response=await fetch(endpoint,{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(body)
+    });
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||"No se pudo iniciar la generación.");
+    if(!data.taskId)throw new Error("El servidor no devolvió un identificador de tarea.");
+    statusBox.textContent="Solicitud aceptada. Generando video...";
+    await checkTask(data.taskId);
+  }catch(error){
+    statusBox.textContent="Error: "+error.message;
+  }finally{
+    button.disabled=false;
+  }
+});
+</script>
 </body>
 </html>
